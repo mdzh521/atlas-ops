@@ -1,0 +1,9 @@
+kubectl -n {{ .Release.Namespace }} port-forward svc/{{ .Release.Name }} 9210:{{ .Values.service.port }}
+
+{{- if not .Values.identity.envSecret }}
+首次登录使用 admin，初始密码可通过下列命令读取。
+kubectl -n {{ .Release.Namespace }} exec deployment/{{ .Release.Name }} -c iam -- cat /data/initial-password
+{{- end }}
+{{ if .Values.cloud.live }}默认云身份可真实执行。{{ else }}未选择云账号时仅本地预览。{{ end }}
+{{ if .Values.cloud.allowConnections }}管理员可另行验证和启用云账号，授权用户选中该账号后可真实执行。{{ end }}
+

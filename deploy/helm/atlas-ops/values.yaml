@@ -1,0 +1,64 @@
+# Build this image locally or set a repository reachable by the nodes.
+image:
+  repository: atlas-ops
+  tag: "0.1.0"
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+# Existing Secret with ATLAS_ALERT_URL and ATLAS_ALERT_KEY
+alertSecret: ""
+service:
+  type: ClusterIP
+  port: 9210
+  nodePort: null
+persistence:
+  existingClaim: ""
+  size: 10Gi
+  storageClass: null
+ingress:
+  enabled: false
+  className: ""
+  host: ""
+  tlsSecret: ""
+  annotations: {}
+# Use HTTPS in publicUrl for a TLS endpoint.
+publicUrl: http://127.0.0.1:9210
+cloud:
+  live: false
+  allowConnections: true
+  # Existing Secret with key ATLAS_CREDENTIAL_KEY for cloud and worker.
+  encryptionSecret: ""
+  gcpProject: ""
+  awsProfile: default
+  # Existing Secret containing credentials as environment variables.
+  envSecret: ""
+  # Optional Secret with files aws-credentials and/or gcp.json.
+  filesSecret: ""
+identity:
+  # Optional base64 Ed25519 public key for seat licensing.
+  licensePublicKey: ""
+  # Existing Secret with ATLAS_ADMIN and/or LDAP, OIDC, AAD variables.
+  envSecret: ""
+kubernetes:
+  # Existing Secret with key kubeconfig. The pod has no default API permissions.
+  kubeconfigSecret: ""
+  clusters: {}
+resources:
+  gateway: {requests: {cpu: 50m, memory: 96Mi}}
+  iam: {requests: {cpu: 50m, memory: 128Mi}}
+  cloud: {requests: {cpu: 50m, memory: 96Mi}}
+  cluster: {requests: {cpu: 50m, memory: 96Mi}}
+  operations: {requests: {cpu: 50m, memory: 96Mi}}
+  worker: {requests: {cpu: 100m, memory: 256Mi}}
+nodeSelector: {}
+tolerations: []
+podAnnotations: {}
+
+state:
+  credentialsSecret: atlas-state
+  required: true
+  bucket: ""
+  region: ""
+  prefix: atlas
+  kms: ""
+databaseSecret: atlas-postgres
+archiveSecret: ""

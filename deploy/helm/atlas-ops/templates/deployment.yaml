@@ -1,0 +1,203 @@
+{{- $v := .Values -}}
+{{- if and (or $v.state.bucket $v.state.region) (not (and $v.state.region $v.state.bucket $v.state.credentialsSecret)) -}}
+{{ fail "S3 requires state.bucket, state.region and state.credentialsSecret with state-credentials" }}
+{{- end -}}
+{{- if and $v.kubernetes.clusters (not $v.kubernetes.kubeconfigSecret) -}}
+{{ fail "kubernetes.kubeconfigSecret is required when clusters are configured" }}
+{{- end -}}
+{{- if and $v.service.nodePort (eq $v.service.type "ClusterIP") -}}
+{{ fail "service.nodePort requires NodePort or LoadBalancer" }}
+{{- end -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    {{- include "atlas.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "atlas.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "atlas.labels" . | nindent 8 }}
+      {{- with $v.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 100
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with $v.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $v.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $v.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+      {{- range $index, $name := list "gateway" "iam" "cloud" "cluster" "operations" "worker" }}
+        {{- $port := add 9210 $index | toString }}
+        {{- $probe := ternary "worker" $port (eq $name "worker") }}
+        - name: {{ $name }}
+          image: {{ printf "%s:%s" $v.image.repository $v.image.tag | quote }}
+          imagePullPolicy: {{ $v.image.pullPolicy }}
+          {{- if eq $name "worker" }}
+          command: ["python", "-m", "services.worker"]
+          {{- else }}
+          command: ["uvicorn", "services.{{ $name }}:app", "--host", "{{ ternary "0.0.0.0" "127.0.0.1" (eq $name "gateway") }}", "--port", "{{ $port }}", "--no-access-log"]
+          {{- end }}
+          {{- if eq $name "gateway" }}
+          ports:
+            - name: http
+              containerPort: 9210
+          {{- end }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          {{- with index $v.resources $name }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- if and (eq $name "iam") $v.identity.envSecret }}
+          envFrom:
+            - secretRef:
+                name: {{ $v.identity.envSecret | quote }}
+          {{- else if and (eq $name "worker") $v.cloud.envSecret }}
+          envFrom:
+            - secretRef:
+                name: {{ $v.cloud.envSecret | quote }}
+          {{- end }}
+          env:
+            - {name: ATLAS_DATA, value: /data}
+            {{- if and $v.archiveSecret (or (eq $name "operations") (eq $name "cloud")) }}
+            - {name: ATLAS_ARCHIVE_ENABLED, value: "1"}
+            {{- if eq $name "operations" }}
+            {{- range $key := list "ATLAS_ARCHIVE_URL" "ATLAS_ARCHIVE_PASSWORD" }}
+            - name: {{ $key }}
+              valueFrom:
+                secretKeyRef: {name: {{ $v.archiveSecret | quote }}, key: {{ $key }}}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- if ne $name "gateway" }}
+            - name: ATLAS_DATABASE_URL
+              valueFrom:
+                secretKeyRef: {name: {{ $v.databaseSecret | quote }}, key: ATLAS_DATABASE_URL}
+            {{- end }}
+            {{- if eq $name "iam" }}
+            - name: PUBLIC_URL
+              value: {{ $v.publicUrl | quote }}
+            - name: ATLAS_LICENSE_PUBLIC_KEY
+              value: {{ $v.identity.licensePublicKey | quote }}
+            {{- else if and (eq $name "operations") $v.alertSecret }}
+            {{- range $key := list "ATLAS_ALERT_URL" "ATLAS_ALERT_KEY" }}
+            - name: {{ $key }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $v.alertSecret | quote }}
+                  key: {{ $key }}
+            {{- end }}
+            {{- else if eq $name "cluster" }}
+            - name: ATLAS_CLUSTERS
+              value: {{ $v.kubernetes.clusters | toJson | quote }}
+            - {name: KUBECONFIG, value: /run/cluster/kubeconfig}
+            {{- else if or (eq $name "worker") (eq $name "cloud") }}
+            - name: ATLAS_ALLOW_CONNECTIONS
+              value: {{ ternary "1" "0" $v.cloud.allowConnections | quote }}
+            {{- with $v.cloud.encryptionSecret }}
+            - name: ATLAS_CREDENTIAL_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ . | quote }}
+                  key: ATLAS_CREDENTIAL_KEY
+            {{- end }}
+            - name: ATLAS_LIVE
+              value: {{ ternary "1" "0" $v.cloud.live | quote }}
+            - name: ATLAS_GCP_PROJECT
+              value: {{ $v.cloud.gcpProject | quote }}
+            {{- if eq $name "worker" }}
+            - {name: ATLAS_STATE_REQUIRED, value: {{ ternary "1" "0" $v.state.required | quote }}}
+            - {name: ATLAS_STATE_BUCKET, value: {{ $v.state.bucket | quote }}}
+            - {name: ATLAS_STATE_REGION, value: {{ $v.state.region | quote }}}
+            - {name: ATLAS_STATE_PREFIX, value: {{ $v.state.prefix | quote }}}
+            - {name: ATLAS_STATE_KMS, value: {{ $v.state.kms | quote }}}
+            - {name: ATLAS_STATE_FILE, value: /run/atlas/state-credentials}
+            - name: AWS_PROFILE
+              value: {{ $v.cloud.awsProfile | quote }}
+            {{- if $v.cloud.filesSecret }}
+            - {name: AWS_SHARED_CREDENTIALS_FILE, value: /run/cloud/aws-credentials}
+            - {name: GOOGLE_APPLICATION_CREDENTIALS, value: /run/cloud/gcp.json}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+          volumeMounts:
+            - {name: tmp-{{ $name }}, mountPath: /tmp}
+            {{- if eq $name "worker" }}
+            - {name: state-credentials, mountPath: /run/atlas, readOnly: true}
+            {{- end }}
+            {{- if ne $name "gateway" }}
+            - {name: data, mountPath: /data}
+            {{- end }}
+            {{- if and (eq $name "cluster") $v.kubernetes.kubeconfigSecret }}
+            - {name: kubeconfig, mountPath: /run/cluster, readOnly: true}
+            {{- else if and (eq $name "worker") $v.cloud.filesSecret }}
+            - {name: credentials, mountPath: /run/cloud, readOnly: true}
+            {{- end }}
+          readinessProbe:
+            {{- include "atlas.probe" $probe | nindent 12 }}
+            periodSeconds: 8
+          livenessProbe:
+            exec:
+              command: ["python", "-m", "services.probe", {{ $probe | quote }}, "--live"]
+            timeoutSeconds: 4
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            failureThreshold: 5
+      {{- end }}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ default (printf "%s-data" .Release.Name) $v.persistence.existingClaim | quote }}
+        {{- range $name := list "gateway" "iam" "cloud" "cluster" "operations" "worker" }}
+        - name: tmp-{{ $name }}
+          emptyDir: {}
+        {{- end }}
+        - name: state-credentials
+          secret:
+            secretName: {{ $v.state.credentialsSecret | quote }}
+            optional: {{ not $v.state.bucket }}
+            defaultMode: 288
+        {{- with $v.kubernetes.kubeconfigSecret }}
+        - name: kubeconfig
+          secret:
+            secretName: {{ . | quote }}
+            defaultMode: 288
+        {{- end }}
+        {{- with $v.cloud.filesSecret }}
+        - name: credentials
+          secret:
+            secretName: {{ . | quote }}
+            defaultMode: 288
+        {{- end }}
+

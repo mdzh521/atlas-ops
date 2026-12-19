@@ -1,0 +1,44 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: atlas-vpc-worker
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {app: atlas-vpc-worker}
+  template:
+    metadata:
+      labels: {app: atlas-vpc-worker}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: agent
+          image: atlas-vpc-worker:0.1.0
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef: {name: atlas-vpc-worker}
+          env:
+            - {name: ATLAS_AGENT_TOKEN_FILE, value: /run/worker/token}
+            - {name: ATLAS_SSH_KEY, value: /run/worker/id}
+            - {name: ATLAS_KNOWN_HOSTS, value: /run/worker/known_hosts}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: identity, mountPath: /run/worker, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: identity
+          secret: {secretName: atlas-vpc-worker, defaultMode: 288}
+        - name: tmp
+          emptyDir: {}
+

@@ -1,0 +1,22 @@
+[Unit]
+Description=Atlas Linux telemetry
+After=network-online.target
+
+[Service]
+EnvironmentFile=/etc/atlas-sensor/config
+LoadCredential=token:/etc/atlas-sensor/token
+Environment=ATLAS_TOKEN_FILE=%d/token
+DynamicUser=yes
+ExecStart=/usr/bin/python3 -I /opt/atlas-sensor/sensor.py
+Restart=always
+RestartSec=15
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

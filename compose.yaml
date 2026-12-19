@@ -1,0 +1,150 @@
+name: atlas-ops
+x-health: &health
+  interval: 5s
+  timeout: 4s
+  retries: 12
+  start_period: 10s
+x-image: &image
+  image: ${ATLAS_IMAGE:-atlas-ops:0.1.0}
+  restart: unless-stopped
+x-database: &database
+  ATLAS_DATABASE_URL: 'host=postgres dbname=atlas user=atlas passfile=/run/atlas-db/pgpass'
+x-internal: &internal
+  depends_on:
+    postgres: {condition: service_healthy}
+  <<: *image
+  pull_policy: never
+  volumes:
+    - atlas-data:/data
+    - atlas-auth:/run/atlas-db:ro
+  security_opt:
+    - no-new-privileges:true
+x-cloud-env: &cloud-env
+  <<: *database
+  ATLAS_ALLOW_CONNECTIONS: ${ATLAS_ALLOW_CONNECTIONS:-1}
+  ATLAS_CREDENTIAL_KEY: ${ATLAS_CREDENTIAL_KEY:-}
+  ATLAS_LIVE: ${ATLAS_LIVE:-0}
+  ATLAS_GCP_PROJECT: ${ATLAS_GCP_PROJECT:-}
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/opt/atlas/start.sh"]
+    volumes:
+      - atlas-pg:/var/lib/postgresql/data
+      - atlas-auth:/atlas-auth
+      - ./deploy/postgres/start.sh:/opt/atlas/start.sh:ro
+      - ./deploy/postgres/role.sql:/docker-entrypoint-initdb.d/atlas.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "atlas", "-d", "atlas"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  gateway:
+    healthcheck:
+      <<: *health
+      test: ["CMD","python","-m","services.probe","9210"]
+    <<: *image
+    build: .
+    command: ["uvicorn","services.gateway:app","--host","0.0.0.0","--port","9210","--no-access-log"]
+    ports: ["127.0.0.1:${ATLAS_PORT:-9210}:9210"]
+    environment:
+      IAM: http://iam:9211
+      CLOUD: http://cloud:9212
+      CLUSTER: http://cluster:9213
+      OPERATIONS: http://operations:9214
+    depends_on:
+      postgres: {condition: service_healthy}
+      iam: {condition: service_healthy}
+      cloud: {condition: service_healthy}
+      cluster: {condition: service_healthy}
+      operations: {condition: service_healthy}
+      worker: {condition: service_healthy}
+  iam:
+    healthcheck:
+      <<: *health
+      test: ["CMD","python","-m","services.probe","9211"]
+    <<: *internal
+    command: ["uvicorn","services.iam:app","--host","0.0.0.0","--port","9211","--no-access-log"]
+    environment:
+      <<: *database
+      PUBLIC_URL: ${PUBLIC_URL:-http://127.0.0.1:9210}
+      ATLAS_LICENSE_PUBLIC_KEY: ${ATLAS_LICENSE_PUBLIC_KEY:-}
+      ATLAS_ADMIN: ${ATLAS_ADMIN:-}
+      LDAP_HOST: ${LDAP_HOST:-}
+      LDAP_PORT: ${LDAP_PORT:-636}
+      LDAP_BIND: ${LDAP_BIND:-}
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_CLIENT: ${OIDC_CLIENT:-}
+      OIDC_SECRET: ${OIDC_SECRET:-}
+      AAD_ISSUER: ${AAD_ISSUER:-}
+      AAD_CLIENT: ${AAD_CLIENT:-}
+      AAD_SECRET: ${AAD_SECRET:-}
+  cloud:
+    healthcheck:
+      <<: *health
+      test: ["CMD","python","-m","services.probe","9212"]
+    <<: *internal
+    command: ["uvicorn","services.cloud:app","--host","0.0.0.0","--port","9212","--no-access-log"]
+    environment:
+      <<: *cloud-env
+      IAM: http://iam:9211
+  cluster:
+    healthcheck:
+      <<: *health
+      test: ["CMD","python","-m","services.probe","9213"]
+    <<: *internal
+    command: ["uvicorn","services.cluster:app","--host","0.0.0.0","--port","9213","--no-access-log"]
+    environment:
+      <<: *database
+      IAM: http://iam:9211
+      ATLAS_CLUSTERS: '${ATLAS_CLUSTERS:-{}}'
+      KUBECONFIG: /run/atlas/kubeconfig
+    volumes:
+      - atlas-data:/data
+      - atlas-auth:/run/atlas-db:ro
+      - ./private/cluster:/run/atlas:ro
+  operations:
+    <<: *internal
+    healthcheck:
+      <<: *health
+      test: ["CMD","python","-m","services.probe","9214"]
+    command: ["uvicorn","services.operations:app","--host","0.0.0.0","--port","9214","--no-access-log"]
+    environment:
+      <<: *database
+      IAM: http://iam:9211
+      ATLAS_ALERT_URL: ${ATLAS_ALERT_URL:-}
+      ATLAS_ALERT_KEY: ${ATLAS_ALERT_KEY:-}
+  worker:
+    scale: 2
+    healthcheck:
+      <<: *health
+      test: ["CMD","python","-m","services.probe","worker"]
+    <<: *internal
+    depends_on:
+      postgres: {condition: service_healthy}
+      iam: {condition: service_healthy}
+      cloud: {condition: service_healthy}
+    command: ["python","-m","services.worker"]
+    stop_grace_period: 90s
+    environment:
+      <<: *cloud-env
+      ATLAS_STATE_REQUIRED: ${ATLAS_STATE_REQUIRED:-1}
+      ATLAS_STATE_BUCKET: ${ATLAS_STATE_BUCKET:-}
+      ATLAS_STATE_REGION: ${ATLAS_STATE_REGION:-}
+      ATLAS_STATE_PREFIX: ${ATLAS_STATE_PREFIX:-atlas}
+      ATLAS_STATE_KMS: ${ATLAS_STATE_KMS:-}
+      AWS_SHARED_CREDENTIALS_FILE: /run/atlas/aws-credentials
+      AWS_PROFILE: ${AWS_PROFILE:-default}
+      ALICLOUD_ACCESS_KEY: ${ALICLOUD_ACCESS_KEY:-}
+      ALICLOUD_SECRET_KEY: ${ALICLOUD_SECRET_KEY:-}
+      GOOGLE_APPLICATION_CREDENTIALS: /run/atlas/gcp.json
+    volumes:
+      - atlas-data:/data
+      - atlas-auth:/run/atlas-db:ro
+      - ./private/cloud:/run/atlas:ro
+volumes:
+  atlas-data:
+
+  atlas-pg:
+  atlas-auth:

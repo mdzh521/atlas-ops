@@ -1,0 +1,32 @@
+# Copy to a private file. Do not put credentials in values.
+image:
+  repository: registry.example.com/platform/atlas-ops
+  tag: "0.1.0"
+imagePullSecrets:
+  - name: registry-auth
+persistence:
+  storageClass: fast-block
+  size: 20Gi
+publicUrl: https://atlas.example.com
+ingress:
+  enabled: true
+  className: nginx
+  host: atlas.example.com
+  tlsSecret: atlas-tls
+identity:
+  envSecret: atlas-identity
+cloud:
+  live: false
+  gcpProject: example-project
+  awsProfile: default
+  envSecret: atlas-cloud-env
+  filesSecret: atlas-cloud-files
+kubernetes:
+  kubeconfigSecret: atlas-kubeconfig
+  clusters:
+    lab:
+      context: my-lab
+      project: platform
+      environment: dev
+      cloud: aws
+

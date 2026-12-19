@@ -1,0 +1,13 @@
+*
+!services/
+!services/*.py
+!web/
+!web/*.html
+!web/*.css
+!web/*.js
+!requirements.txt
+**/__pycache__
+
+
+!web/billing-template.csv
+!services/*.sql

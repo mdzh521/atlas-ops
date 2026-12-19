@@ -1,0 +1,24 @@
+name: atlas-vpc-worker
+services:
+  agent:
+    image: atlas-vpc-worker:0.1.0
+    build:
+      context: ../..
+      dockerfile: deploy/vpc-worker/Dockerfile
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: [/tmp]
+    environment:
+      ATLAS_IMAGE_MIRROR: ${ATLAS_IMAGE_MIRROR:-}
+      ATLAS_GATEWAY: ${ATLAS_GATEWAY:?HTTPS gateway required}
+      ATLAS_AGENT_ID: ${ATLAS_AGENT_ID:?Worker ID required}
+      ATLAS_AGENT_VPC: ${ATLAS_AGENT_VPC:?VPC required}
+      ATLAS_AGENT_CIDRS: ${ATLAS_AGENT_CIDRS:?Allowed private CIDR list required}
+      ATLAS_SSH_USER: ${ATLAS_SSH_USER:?SSH user required}
+      ATLAS_AGENT_TOKEN_FILE: /run/worker/token
+      ATLAS_SSH_KEY: /run/worker/id
+      ATLAS_KNOWN_HOSTS: /run/worker/known_hosts
+    volumes:
+      - ../../private/worker:/run/worker:ro

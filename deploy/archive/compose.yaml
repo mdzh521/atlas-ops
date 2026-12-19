@@ -1,0 +1,31 @@
+services:
+  archive:
+    image: clickhouse/clickhouse-server:25.8-alpine@sha256:87e0a5b72f5465b18eacca7c76850e7ff551c9795c50e451f5646299e5e24146
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/opt/archive/start.sh"]
+    environment:
+      CLICKHOUSE_USER: atlas
+      CLICKHOUSE_DB: atlas
+    volumes:
+      - archive-data:/var/lib/clickhouse
+      - archive-auth:/atlas-auth
+      - ./deploy/archive/start.sh:/opt/archive/start.sh:ro
+      - ./deploy/archive/limits.xml:/etc/clickhouse-server/config.d/atlas.xml:ro
+    healthcheck:
+      test: ["CMD-SHELL","wget -qO- http://127.0.0.1:8123/ping | grep -q Ok"]
+      interval: 5s
+      retries: 20
+      timeout: 3s
+  cloud:
+    environment:
+      ATLAS_ARCHIVE_ENABLED: "1"
+  operations:
+    environment:
+      ATLAS_ARCHIVE_ENABLED: "1"
+      ATLAS_ARCHIVE_URL: http://archive:8123
+      ATLAS_ARCHIVE_PASSWORD_FILE: /run/archive/password
+    volumes:
+      - archive-auth:/run/archive:ro
+volumes:
+  archive-data:
+  archive-auth:

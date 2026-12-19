@@ -1,0 +1,320 @@
+---
+# Source: atlas-ops/templates/pvc.yaml
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: atlas-ops-data
+  labels:
+    app.kubernetes.io/name: atlas-ops
+    app.kubernetes.io/instance: "atlas-ops"
+    app.kubernetes.io/version: "0.1.0"
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: "10Gi"
+---
+# Source: atlas-ops/templates/service.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: atlas-ops
+  labels:
+    app.kubernetes.io/name: atlas-ops
+    app.kubernetes.io/instance: "atlas-ops"
+    app.kubernetes.io/version: "0.1.0"
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: atlas-ops
+    app.kubernetes.io/instance: "atlas-ops"
+  ports:
+    - name: http
+      port: 9210
+      targetPort: http
+      protocol: TCP
+---
+# Source: atlas-ops/templates/deployment.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: atlas-ops
+  labels:
+    app.kubernetes.io/name: atlas-ops
+    app.kubernetes.io/instance: "atlas-ops"
+    app.kubernetes.io/version: "0.1.0"
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: atlas-ops
+      app.kubernetes.io/instance: "atlas-ops"
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: atlas-ops
+        app.kubernetes.io/instance: "atlas-ops"
+        app.kubernetes.io/version: "0.1.0"
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 100
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: gateway
+          image: "atlas-ops:0.1.0"
+          imagePullPolicy: IfNotPresent
+          command: ["uvicorn", "services.gateway:app", "--host", "0.0.0.0", "--port", "9210", "--no-access-log"]
+          ports:
+            - name: http
+              containerPort: 9210
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+          env:
+            - {name: ATLAS_DATA, value: /data}
+          volumeMounts:
+            - {name: tmp-gateway, mountPath: /tmp}
+          readinessProbe:
+            exec:
+              command: ["python", "-m", "services.probe", "9210"]
+            timeoutSeconds: 4
+            periodSeconds: 8
+          livenessProbe:
+            exec:
+              command: ["python", "-m", "services.probe", "9210", "--live"]
+            timeoutSeconds: 4
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            failureThreshold: 5
+        - name: iam
+          image: "atlas-ops:0.1.0"
+          imagePullPolicy: IfNotPresent
+          command: ["uvicorn", "services.iam:app", "--host", "127.0.0.1", "--port", "9211", "--no-access-log"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+          env:
+            - {name: ATLAS_DATA, value: /data}
+            - name: ATLAS_DATABASE_URL
+              valueFrom:
+                secretKeyRef: {name: "atlas-postgres", key: ATLAS_DATABASE_URL}
+            - name: PUBLIC_URL
+              value: "http://127.0.0.1:9210"
+            - name: ATLAS_LICENSE_PUBLIC_KEY
+              value: ""
+          volumeMounts:
+            - {name: tmp-iam, mountPath: /tmp}
+            - {name: data, mountPath: /data}
+          readinessProbe:
+            exec:
+              command: ["python", "-m", "services.probe", "9211"]
+            timeoutSeconds: 4
+            periodSeconds: 8
+          livenessProbe:
+            exec:
+              command: ["python", "-m", "services.probe", "9211", "--live"]
+            timeoutSeconds: 4
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            failureThreshold: 5
+        - name: cloud
+          image: "atlas-ops:0.1.0"
+          imagePullPolicy: IfNotPresent
+          command: ["uvicorn", "services.cloud:app", "--host", "127.0.0.1", "--port", "9212", "--no-access-log"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+          env:
+            - {name: ATLAS_DATA, value: /data}
+            - name: ATLAS_DATABASE_URL
+              valueFrom:
+                secretKeyRef: {name: "atlas-postgres", key: ATLAS_DATABASE_URL}
+            - name: ATLAS_ALLOW_CONNECTIONS
+              value: "1"
+            - name: ATLAS_LIVE
+              value: "0"
+            - name: ATLAS_GCP_PROJECT
+              value: ""
+          volumeMounts:
+            - {name: tmp-cloud, mountPath: /tmp}
+            - {name: data, mountPath: /data}
+          readinessProbe:
+            exec:
+              command: ["python", "-m", "services.probe", "9212"]
+            timeoutSeconds: 4
+            periodSeconds: 8
+          livenessProbe:
+            exec:
+              command: ["python", "-m", "services.probe", "9212", "--live"]
+            timeoutSeconds: 4
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            failureThreshold: 5
+        - name: cluster
+          image: "atlas-ops:0.1.0"
+          imagePullPolicy: IfNotPresent
+          command: ["uvicorn", "services.cluster:app", "--host", "127.0.0.1", "--port", "9213", "--no-access-log"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+          env:
+            - {name: ATLAS_DATA, value: /data}
+            - name: ATLAS_DATABASE_URL
+              valueFrom:
+                secretKeyRef: {name: "atlas-postgres", key: ATLAS_DATABASE_URL}
+            - name: ATLAS_CLUSTERS
+              value: "{}"
+            - {name: KUBECONFIG, value: /run/cluster/kubeconfig}
+          volumeMounts:
+            - {name: tmp-cluster, mountPath: /tmp}
+            - {name: data, mountPath: /data}
+          readinessProbe:
+            exec:
+              command: ["python", "-m", "services.probe", "9213"]
+            timeoutSeconds: 4
+            periodSeconds: 8
+          livenessProbe:
+            exec:
+              command: ["python", "-m", "services.probe", "9213", "--live"]
+            timeoutSeconds: 4
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            failureThreshold: 5
+        - name: operations
+          image: "atlas-ops:0.1.0"
+          imagePullPolicy: IfNotPresent
+          command: ["uvicorn", "services.operations:app", "--host", "127.0.0.1", "--port", "9214", "--no-access-log"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+          env:
+            - {name: ATLAS_DATA, value: /data}
+            - name: ATLAS_DATABASE_URL
+              valueFrom:
+                secretKeyRef: {name: "atlas-postgres", key: ATLAS_DATABASE_URL}
+          volumeMounts:
+            - {name: tmp-operations, mountPath: /tmp}
+            - {name: data, mountPath: /data}
+          readinessProbe:
+            exec:
+              command: ["python", "-m", "services.probe", "9214"]
+            timeoutSeconds: 4
+            periodSeconds: 8
+          livenessProbe:
+            exec:
+              command: ["python", "-m", "services.probe", "9214", "--live"]
+            timeoutSeconds: 4
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            failureThreshold: 5
+        - name: worker
+          image: "atlas-ops:0.1.0"
+          imagePullPolicy: IfNotPresent
+          command: ["python", "-m", "services.worker"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+          env:
+            - {name: ATLAS_DATA, value: /data}
+            - name: ATLAS_DATABASE_URL
+              valueFrom:
+                secretKeyRef: {name: "atlas-postgres", key: ATLAS_DATABASE_URL}
+            - name: ATLAS_ALLOW_CONNECTIONS
+              value: "1"
+            - name: ATLAS_LIVE
+              value: "0"
+            - name: ATLAS_GCP_PROJECT
+              value: ""
+            - {name: ATLAS_STATE_REQUIRED, value: "1"}
+            - {name: ATLAS_STATE_BUCKET, value: ""}
+            - {name: ATLAS_STATE_REGION, value: ""}
+            - {name: ATLAS_STATE_PREFIX, value: "atlas"}
+            - {name: ATLAS_STATE_KMS, value: ""}
+            - {name: ATLAS_STATE_FILE, value: /run/atlas/state-credentials}
+            - name: AWS_PROFILE
+              value: "default"
+          volumeMounts:
+            - {name: tmp-worker, mountPath: /tmp}
+            - {name: state-credentials, mountPath: /run/atlas, readOnly: true}
+            - {name: data, mountPath: /data}
+          readinessProbe:
+            exec:
+              command: ["python", "-m", "services.probe", "worker"]
+            timeoutSeconds: 4
+            periodSeconds: 8
+          livenessProbe:
+            exec:
+              command: ["python", "-m", "services.probe", "worker", "--live"]
+            timeoutSeconds: 4
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            failureThreshold: 5
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: "atlas-ops-data"
+        - name: tmp-gateway
+          emptyDir: {}
+        - name: tmp-iam
+          emptyDir: {}
+        - name: tmp-cloud
+          emptyDir: {}
+        - name: tmp-cluster
+          emptyDir: {}
+        - name: tmp-operations
+          emptyDir: {}
+        - name: tmp-worker
+          emptyDir: {}
+        - name: state-credentials
+          secret:
+            secretName: "atlas-state"
+            optional: true
+            defaultMode: 288
